@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e14;--line:#2b3548;--text:#f3f6fc;--muted:#9aa7bd;--a:#00e5ff;--b:#ff5a1f}
+body{margin:0 auto;max-width:860px;padding:24px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#141923;color:var(--text)}
+button{cursor:pointer;border-color:var(--a)}
+table{width:100%;border-collapse:collapse;margin-top:16px}
+th,td{text-align:left;vertical-align:top;padding:10px 8px;border-bottom:1px solid var(--line)}
+th,#status{color:var(--muted)} td.r{color:var(--a)} td.s{color:var(--b)}
+</style>
+<h1>Orbit</h1>
+<form id="login"><input id="email" type="email" placeholder="Email" required> <input id="pw" type="password" placeholder="Password" required> <button>Sign in</button></form>
+<p><button id="reload" hidden>Refresh</button> <button id="out" hidden>Sign out</button></p>
+<p id="status"></p><div style="overflow-x:auto"><table id="t"></table></div>
+<script>
+const BASE='https://gazdtjslbmvfeusmswvk.supabase.co',KEY='sb_publishable_eU2SZc62xWc4MR7mCCO4Xw_tvext9cv';
+const $=id=>document.getElementById(id);
+let token;
+async function auth(type,body){
+  const r=await fetch(`${BASE}/auth/v1/token?grant_type=${type}`,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json();
+  if(!r.ok)throw Error(d.msg||d.error_description||'Sign-in failed');
+  token=d.access_token;localStorage.setItem('orbit_refresh',d.refresh_token);
+}
+async function load(){
+  $('login').hidden=true;$('reload').hidden=$('out').hidden=false;$('status').textContent='Loading...';
+  const r=await fetch(`${BASE}/rest/v1/orbit_snapshot?select=*`,{headers:{apikey:KEY,Authorization:'Bearer '+token}});
+  if(!r.ok)throw Error('Could not load data ('+r.status+'). Try signing out and in.');
+  const snap=await r.json(),get=k=>snap.find(s=>s.kind===k)?.rows||[];
+  if(!snap.length){$('status').textContent='No data yet. Tap Sync now on your phone, then Refresh.';return}
+  const defs=get('habit_definitions'),logs=get('habit_logs'),ratings=get('rating_entries'),steps=get('hourly_steps');
+  const days=[...new Set([...ratings,...steps,...logs].map(x=>x.dateKey))].sort().reverse().slice(0,30);
+  const t=$('t');t.textContent='';
+  const row=(tag,cells)=>{const tr=t.insertRow();cells.forEach(([v,c])=>{const e=document.createElement(tag);e.textContent=v;if(c)e.className=c;tr.append(e)})};
+  row('th',[['Date'],['Rating'],['Steps'],['Habits']]);
+  for(const d of days){
+    const on=a=>a.filter(x=>x.dateKey===d),rs=on(ratings),ss=on(steps);
+    const habits=defs.map(h=>{
+      const v=on(logs).filter(l=>l.habitId===h.id).map(l=>l.deltaValue);
+      if(!v.length)return null;
+      const sum=v.reduce((a,b)=>a+b,0),mode=h.multipleEntries?String(h.entryAggregationMode).toUpperCase():'SUM';
+      const n=mode==='SUM'?sum:mode==='PEAK'?Math.max(...v):sum/v.length;
+      return `${h.name}: ${+Math.max(0,n).toFixed(1)} ${h.unit}`;
+    }).filter(Boolean).join(', ');
+    row('td',[[d],[rs.length?(rs.reduce((a,x)=>a+x.score,0)/rs.length).toFixed(1):'–','r'],[ss.length?ss.reduce((a,x)=>a+x.steps,0).toLocaleString():'–','s'],[habits||'–']]);
+  }
+  $('status').textContent='Last synced '+new Date(Math.max(...snap.map(s=>Date.parse(s.updated_at)))).toLocaleString();
+}
+const run=f=>f().catch(e=>$('status').textContent=e.message);
+$('login').onsubmit=e=>{e.preventDefault();run(async()=>{await auth('password',{email:$('email').value,password:$('pw').value});$('pw').value='';await load()})};
+$('reload').onclick=()=>run(async()=>{await auth('refresh_token',{refresh_token:localStorage.getItem('orbit_refresh')});await load()});
+$('out').onclick=()=>{localStorage.removeItem('orbit_refresh');location.reload()};
+if(localStorage.getItem('orbit_refresh'))$('reload').onclick();
+</script></html>
